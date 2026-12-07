@@ -65,6 +65,39 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects.DataSources
             return InputSets.Any(iSet => SourceService.URLSafeString(iSet) == inputSet);
         }
 
+        /// <summary>
+        /// Same test as the instance MatchInputSet, applied to the Source item directly so
+        /// the item need not be converted (with all of its time series) just to be matched.
+        /// </summary>
+        public static bool MatchInputSet(InputSetItem isi, string inputSet)
+        {
+            return isi.InputSets.Any(iSet => SourceService.URLSafeString(iSet.Name) == inputSet);
+        }
+
+        /// <summary>
+        /// The data details items the constructor converts into Details, in the same order.
+        /// </summary>
+        public static IEnumerable<DataDetailsItem> DataItems(InputSetItem isi)
+        {
+#if V3 || V4_0 || V4_1 || V4_2_0
+            return isi.DataSource.PersistedData;
+#else
+            return isi.DataSource.Data;
+#endif
+        }
+
+        /// <summary>
+        /// Whether the constructor, with summary=false, gives this item's Details slim time series.
+        /// </summary>
+        public static bool UsesSlimTimeSeries(InputSetItem isi)
+        {
+#if V3 || V4_0 || V4_1 || V4_2_0
+            return isi.DataSource.PersistedData.Count >= SLIM_TS_THRESHOLD;
+#else
+            return false;
+#endif
+        }
+
         internal void AddToGroup(DataGroupItem dataGroup,int index)
         {
             DataSourceItem sourceItem = dataGroup.InputSetItems[index].DataSource;

@@ -29,7 +29,16 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects.DataSources
                 TimeSeries = new SlimTimeSeries(TimeSeries);
 
             _originalTimeSeries = item.Data.TimeSeries;
-            Name = (item.DataInformation==null)?item.Data.TimeSeries.name : item.DataInformation.Name;
+            Name = DetailName(item);
+        }
+
+        /// <summary>
+        /// The name a SimpleDataDetails built from this item would carry. Reads
+        /// DataInformation when present, so matching on it does not touch the time series.
+        /// </summary>
+        public static string DetailName(DataDetailsItem item)
+        {
+            return (item.DataInformation == null) ? item.Data.TimeSeries.name : item.DataInformation.Name;
         }
 
         private TimeSeries _originalTimeSeries;
