@@ -1193,7 +1193,7 @@ namespace FlowMatters.Source.Veneer
             return this.CreateDataSource(newItem);
         }
 
-        private SimpleDataGroupItem GetSimpleDataSourceInternal(string dataSourceGroup, bool summary)
+        private DataGroupItem FindDataGroup(string dataSourceGroup)
         {
             dataSourceGroup = dataSourceGroup.Replace("%25", "%").Replace("%2F","/");
             var dm = Scenario.Network.DataManager;
@@ -1201,12 +1201,34 @@ namespace FlowMatters.Source.Veneer
             var res =
                 Enumerable.FirstOrDefault(dm.DataGroups, ds => SimpleDataGroupItem.MakeID(ds) == (UriTemplates.DataSources + "/" + dataSourceGroup));
             if (res == null)
-            {
                 ResourceNotFound();
+            return res;
+        }
+
+        private SimpleDataGroupItem GetSimpleDataSourceInternal(string dataSourceGroup, bool summary)
+        {
+            var res = FindDataGroup(dataSourceGroup);
+            if (res == null)
                 return null;
-            }
 
             return new SimpleDataGroupItem(res, summary);
+        }
+
+        // The endpoints that return part of a data source find that part on the Source objects
+        // and convert only it. Converting the whole data source first (as they once did) costs
+        // a pass over every time series in the data source on every request: hours, for a
+        // client fetching a few thousand series one at a time.
+
+        private InputSetItem FindInputSetItem(string dataSourceGroup, string inputSet)
+        {
+            var grp = FindDataGroup(dataSourceGroup);
+            if (grp == null)
+                return null;
+
+            var result = Enumerable.FirstOrDefault(grp.InputSetItems, isi => SimpleDataItem.MatchInputSet(isi, inputSet));
+            if (result == null)
+                ResourceNotFound();
+            return result;
         }
 
         public void DeleteDataSource(string dataSourceGroup)
@@ -1223,45 +1245,33 @@ namespace FlowMatters.Source.Veneer
 
         public SimpleDataItem GetDataGroupItem(string dataSourceGroup,string inputSet)
         {
-            var grp = GetSimpleDataSourceInternal(dataSourceGroup,false);
-            if (grp == null)
+            var isi = FindInputSetItem(dataSourceGroup, inputSet);
+            if (isi == null)
                 return null;
 
-            var result =
-                Enumerable.FirstOrDefault(grp.Items, item => item.MatchInputSet(inputSet));
-
-            if(result==null)
-                ResourceNotFound();
-            return result;
+            return new SimpleDataItem(isi, false);
         }
 
         public SimpleDataDetails[] GetMultipleDataGroupItemDetails(string dataSourceGroup, string name)
         {
-            var grp = GetSimpleDataSourceInternal(dataSourceGroup,true);
+            var grp = FindDataGroup(dataSourceGroup);
             if (grp == null)
                 return null;
 
             List<SimpleDataDetails> result = new List<SimpleDataDetails>();
-            foreach (var item in grp.Items)
+            foreach (var isi in grp.InputSetItems)
             {
-                var matchingItem = Enumerable.FirstOrDefault(item.Details, d =>
+                var candidates = SimpleDataItem.DataItems(isi)
+                    .Select(d => new { Item = d, SafeName = URLSafeString(SimpleDataDetails.DetailName(d)) })
+                    .ToArray();
+                var match = Enumerable.FirstOrDefault(candidates, c => c.SafeName == name) ??
+                            Enumerable.FirstOrDefault(candidates, c => Regex.IsMatch(c.SafeName, name));
+                if (match != null)
                 {
-                    var safeName = URLSafeString(d.Name);
-                    return safeName == name;
-                });
-                if (matchingItem == null)
-                {
-                    matchingItem = Enumerable.FirstOrDefault(item.Details, d =>
-                    {
-                        var safeName = URLSafeString(d.Name);
-                        return Regex.IsMatch(safeName, name);
-                    });
-                }
-                if (matchingItem != null)
-                {
-                    matchingItem.Name = item.Name + "/" + matchingItem.Name;
-                    matchingItem.Expand();
-                    result.Add(matchingItem);
+                    // Full (not summary, not slim) time series: what Expand() gave the summary these were once built from
+                    var details = new SimpleDataDetails(match.Item, false);
+                    details.Name = isi.Name + "/" + details.Name;
+                    result.Add(details);
                 }
             }
 
@@ -1272,12 +1282,18 @@ namespace FlowMatters.Source.Veneer
 
         public SimpleDataDetails GetDataGroupItemDetails(string dataSourceGroup, string inputSet,string item)
         {
-            var retrieved = GetDataGroupItem(dataSourceGroup, inputSet);
-            var result = Enumerable.FirstOrDefault(retrieved.Details, d => URLSafeString(d.Name) == item);
+            var isi = FindInputSetItem(dataSourceGroup, inputSet);
+            if (isi == null)
+                return null;
 
-            if(result==null)
+            var match = Enumerable.FirstOrDefault(SimpleDataItem.DataItems(isi),
+                d => URLSafeString(SimpleDataDetails.DetailName(d)) == item);
+            if (match == null)
+            {
                 ResourceNotFound();
-            return result;
+                return null;
+            }
+            return new SimpleDataDetails(match, false, SimpleDataItem.UsesSlimTimeSeries(isi));
         }
 
         public IronPythonResponse RunIronPython(IronPythonScript script)
