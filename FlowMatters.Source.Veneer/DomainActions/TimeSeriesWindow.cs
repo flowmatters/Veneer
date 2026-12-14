@@ -42,12 +42,15 @@ namespace FlowMatters.Source.Veneer.DomainActions
             var values = new double[0];
             if (source.Count > 0 && start <= end)
             {
+                // itemForTime floors to the step at or before a time: the window's first step is the
+                // first one at or after `from`, its last the last one at or before `to`.
                 var i0 = source.itemForTime(start);
+                if (source.timeForItem(i0) < start) i0++;
                 var i1 = source.itemForTime(end);
                 values = new double[Math.Max(0, i1 - i0 + 1)];
                 for (var k = 0; k < values.Length; k++)
                     values[k] = source[i0 + k];
-                first = source.timeForItem(i0);
+                if (values.Length > 0) first = source.timeForItem(i0);
             }
 
             var window = new TimeSeries(first, source.timeStep, values);

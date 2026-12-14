@@ -746,7 +746,7 @@ namespace FlowMatters.Source.Veneer
             {
                 // Unhandled, WCF answers with its generic HTML "Request Error" page and a 400, which
                 // reads as the client's mistake and says nothing. Say what failed, as JSON.
-                Log(string.Format("Time series request failed: {0}: {1}", e.GetType().Name, e.Message), LogLevel.Error);
+                Log("Time series request failed: " + e, LogLevel.Error);
                 throw Fault(HttpStatusCode.InternalServerError, e);
             }
         }
@@ -788,10 +788,18 @@ namespace FlowMatters.Source.Veneer
                     throw Fault(HttpStatusCode.BadRequest, new ArgumentException(
                         string.Format("from/to must be yyyy, yyyy-MM or yyyy-MM-dd ({0})", e.Message), e));
                 }
+                if (from.HasValue && to.HasValue && from.Value > to.Value)
+                    throw Fault(HttpStatusCode.BadRequest, new ArgumentException(
+                        string.Format("from ({0}) is after to ({1})", fromDate, toDate)));
+
+                // One log line per request, not per series: a windowed __all__ request on a model
+                // where extract always fails would otherwise write thousands.
+                var fallbacks = new List<Tuple<string, Exception>>();
                 result = TransformTimeSeriesCollection(result, (TimeSeries ts) => TimeSeriesWindow.Extract(
-                    ts, from ?? ts.Start, to ?? ts.End,
-                    e => Log(string.Format("TimeSeries.extract failed for {0} ({1}: {2}); windowing by index",
-                        ts.name, e.GetType().Name, e.Message), LogLevel.Warning)));
+                    ts, from ?? ts.Start, to ?? ts.End, e => fallbacks.Add(Tuple.Create(ts.name, e))));
+                if (fallbacks.Count > 0)
+                    Log(string.Format("TimeSeries.extract failed for {0} series, windowed by index instead. First, {1}: {2}",
+                        fallbacks.Count, fallbacks[0].Item1, fallbacks[0].Item2), LogLevel.Warning);
             }
 
             if (aggregation != null)
@@ -802,7 +810,10 @@ namespace FlowMatters.Source.Veneer
 
             if (precision != null)
             {
-                var decimalPlaces = Int32.Parse(precision);
+                int decimalPlaces;
+                if (!Int32.TryParse(precision, NumberStyles.Integer, CultureInfo.InvariantCulture, out decimalPlaces))
+                    throw Fault(HttpStatusCode.BadRequest, new ArgumentException(
+                        string.Format("precision must be an integer ({0})", precision)));
                 result = TransformTimeSeriesCollection(result, ts => ts.Round(decimalPlaces) as TimeSeries);
             }
 
@@ -813,15 +824,18 @@ namespace FlowMatters.Source.Veneer
             summarising.Stop();
             if (timings != null)
                 Log(string.Format(CultureInfo.InvariantCulture,
-                    "Headers for run {0}: {1} series; matching {2} ms (results lookup {3} ms, links {4} ms); summaries {5} ms",
-                    runId, result.Length, matching.ElapsedMilliseconds, timings.Lookup.ElapsedMilliseconds,
-                    timings.Links.ElapsedMilliseconds, summarising.ElapsedMilliseconds));
+                    "Headers for run {0}: {1} series; matching {2} ms (row filtering {3} ms, results lookup {4} ms, links {5} ms); summaries {6} ms",
+                    runId, result.Length, matching.ElapsedMilliseconds, timings.Rows.ElapsedMilliseconds,
+                    timings.Lookup.ElapsedMilliseconds, timings.Links.ElapsedMilliseconds, summarising.ElapsedMilliseconds));
             return response;
         }
 
-        /// <summary>Where a headers listing spends its time inside <see cref="MatchTimeSeries"/>.</summary>
+        /// <summary>Where a headers listing spends its time inside <see cref="MatchTimeSeries"/>. The
+        /// response's serialization happens after the operation returns and is not covered: compare
+        /// the logged total against the client's own wall-clock time for it.</summary>
         private sealed class MatchTimings
         {
+            public readonly System.Diagnostics.Stopwatch Rows = new System.Diagnostics.Stopwatch();
             public readonly System.Diagnostics.Stopwatch Lookup = new System.Diagnostics.Stopwatch();
             public readonly System.Diagnostics.Stopwatch Links = new System.Diagnostics.Stopwatch();
         }
@@ -1480,10 +1494,13 @@ namespace FlowMatters.Source.Veneer
             }
         }
 
-        private TimeSeries AggregateTimeSeries(TimeSeries result, string aggregation, string aggregationFunction)
+        internal TimeSeries AggregateTimeSeries(TimeSeries result, string aggregation, string aggregationFunction)
         {
             if (result == null)
                 return null;
+            // An empty series (a window that misses it) has nothing to aggregate: return it as it is.
+            if (result.Count == 0)
+                return result;
             aggregation = aggregation.ToLower();
             var origUnits = result.units;
 
@@ -1539,7 +1556,11 @@ namespace FlowMatters.Source.Veneer
                 runs.SelectMany(run=>run.RunParameters.Where(
                     r => MatchesElements(r, networkElement, recordingElement)).Select(row=>new Tuple<int,ProjectViewRow>(run.RunNumber,row)));
 
-            foreach (Tuple<int, ProjectViewRow> entry in rows)
+            timings?.Rows.Start();
+            var matchingRows = rows.ToList();
+            timings?.Rows.Stop();
+
+            foreach (Tuple<int, ProjectViewRow> entry in matchingRows)
             {
                 var row = entry.Item2;
                 var runNumber = entry.Item1;
