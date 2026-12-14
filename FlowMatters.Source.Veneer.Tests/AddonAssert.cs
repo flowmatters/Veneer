@@ -4,7 +4,7 @@ namespace FlowMatters.Source.Veneer.Tests
     /// Substring assertion that compiles against every NUnit this codebase has to
     /// build under. There is no single classic-style helper that works across all
     /// of them: Does.Contain is NUnit 3+, StringAssert moved to
-    /// NUnit.Framework.Legacy in NUnit 4, and Source 4.5.0 (GBR) ships NUnit
+    /// NUnit.Framework.Legacy in NUnit 4, and Source 4.5.0 ships NUnit
     /// 2.6.4. Assert.That(bool, Is.True) is the common subset.
     ///
     /// Keep this portable -- master builds against NUnit 4.0.1 and legacy_ci
