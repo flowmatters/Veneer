@@ -247,6 +247,7 @@
     <Compile Include="CORS\EnableCrossOriginResourceSharingBehavior.cs" />
     <Compile Include="CORS\CORSMessageInspector.cs" />
     <Compile Include="DomainActions\AddonCommandLine.cs" />
+    <Compile Include="DomainActions\TimeSeriesWindow.cs" />
     <Compile Include="DomainActions\AddonContext.cs" />
     <Compile Include="DomainActions\AddonEnvironment.cs" />
     <Compile Include="DomainActions\AddonLauncher.cs" />
@@ -318,6 +319,7 @@
     <Compile Include="Tests\AddonMenuItemStateTests.cs" />
     <Compile Include="Tests\OneShotLifecycleTests.cs" />
     <Compile Include="Tests\TriggerRunGuardTests.cs" />
+    <Compile Include="Tests\TimeSeriesWindowTests.cs" />
     <Compile Include="Tests\RecorderSetSelectionTests.cs" />
     <Compile Include="Tests\ExpressionSubstitutionTests.cs" />
     <Compile Include="Tests\EvaluateItemTests.cs" />

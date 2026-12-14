@@ -774,6 +774,28 @@ namespace FlowMatters.Source.WebServer
             string variable, string aggregation,string aggregationFunction, string fromDate, string toDate, string precision,
             string content)
         {
+            try
+            {
+                return GetTimeSeriesCore(runId, networkElement, recordingElement, variable, aggregation,
+                    aggregationFunction, fromDate, toDate, precision, content);
+            }
+            catch (WebFaultException<SimulationFault>)
+            {
+                throw;
+            }
+            catch (Exception e) when (!(e is OutOfMemoryException))
+            {
+                // Unhandled, WCF answers with its generic HTML "Request Error" page and a 400, which
+                // reads as the client's mistake and says nothing. Say what failed, as JSON.
+                Log(string.Format("Time series request failed: {0}: {1}", e.GetType().Name, e.Message), LogLevel.Error);
+                throw Fault(HttpStatusCode.InternalServerError, e);
+            }
+        }
+
+        private TimeSeriesResponse GetTimeSeriesCore(string runId, string networkElement, string recordingElement,
+            string variable, string aggregation,string aggregationFunction, string fromDate, string toDate, string precision,
+            string content)
+        {
             // ?content= modes. Both force the MultipleTimeSeries shape regardless of match count,
             // so a single-series fetch is compact and carries its own locator fields.
             var headersOnly = string.Equals(content, "headers", StringComparison.OrdinalIgnoreCase);
@@ -787,13 +809,30 @@ namespace FlowMatters.Source.WebServer
                 return null;
             }
 
-            Tuple<TimeSeriesLink, TimeSeries>[] result = MatchTimeSeries(runId, networkElement, recordingElement, variable);
+            // A headers listing enumerates a whole run, and on a large model it has been slow: time
+            // its phases (log only) so one request shows where the time goes.
+            var timings = headersOnly ? new MatchTimings() : null;
+            var matching = System.Diagnostics.Stopwatch.StartNew();
+            Tuple<TimeSeriesLink, TimeSeries>[] result = MatchTimeSeries(runId, networkElement, recordingElement, variable, timings);
+            matching.Stop();
 
             if (fromDate != null || toDate != null)
             {
-                DateTime? from = ParsePartialDate(fromDate, false);
-                DateTime? to = ParsePartialDate(toDate, true);
-                result = TransformTimeSeriesCollection(result, (TimeSeries ts) => ts.extract(from??ts.Start,to??ts.End));
+                DateTime? from, to;
+                try
+                {
+                    from = ParsePartialDate(fromDate, false);
+                    to = ParsePartialDate(toDate, true);
+                }
+                catch (Exception e) when (IsBadWindowDate(e))
+                {
+                    throw Fault(HttpStatusCode.BadRequest, new ArgumentException(
+                        string.Format("from/to must be yyyy, yyyy-MM or yyyy-MM-dd ({0})", e.Message), e));
+                }
+                result = TransformTimeSeriesCollection(result, (TimeSeries ts) => TimeSeriesWindow.Extract(
+                    ts, from ?? ts.Start, to ?? ts.End,
+                    e => Log(string.Format("TimeSeries.extract failed for {0} ({1}: {2}); windowing by index",
+                        ts.name, e.GetType().Name, e.Message), LogLevel.Warning)));
             }
 
             if (aggregation != null)
@@ -810,8 +849,27 @@ namespace FlowMatters.Source.WebServer
 
             if (result.Length == 1 && !forceMultiple)
                 return SimpleTimeSeries(result[0].Item2);
-            return CreateMultipleTimeSeries(result, !headersOnly);
+            var summarising = System.Diagnostics.Stopwatch.StartNew();
+            var response = CreateMultipleTimeSeries(result, !headersOnly);
+            summarising.Stop();
+            if (timings != null)
+                Log(string.Format(CultureInfo.InvariantCulture,
+                    "Headers for run {0}: {1} series; matching {2} ms (results lookup {3} ms, links {4} ms); summaries {5} ms",
+                    runId, result.Length, matching.ElapsedMilliseconds, timings.Lookup.ElapsedMilliseconds,
+                    timings.Links.ElapsedMilliseconds, summarising.ElapsedMilliseconds));
+            return response;
         }
+
+        /// <summary>Where a headers listing spends its time inside <see cref="MatchTimeSeries"/>.</summary>
+        private sealed class MatchTimings
+        {
+            public readonly System.Diagnostics.Stopwatch Lookup = new System.Diagnostics.Stopwatch();
+            public readonly System.Diagnostics.Stopwatch Links = new System.Diagnostics.Stopwatch();
+        }
+
+        /// <summary>A from/to value <see cref="ParsePartialDate"/> refused: the client's error (400).</summary>
+        internal static bool IsBadWindowDate(Exception e) =>
+            e is FormatException || e is OverflowException || e is ArgumentException;
 
         private Tuple<TimeSeriesLink, TimeSeries>[] TransformTimeSeriesCollection(
             Tuple<TimeSeriesLink, TimeSeries>[] collection, Func<TimeSeries, TimeSeries> transform)
@@ -819,7 +877,7 @@ namespace FlowMatters.Source.WebServer
             return collection.Select(pair=>new Tuple<TimeSeriesLink,TimeSeries>(pair.Item1,transform(pair.Item2))).ToArray();
         }
 
-        private DateTime? ParsePartialDate(string dateString, bool endOfPeriod)
+        internal static DateTime? ParsePartialDate(string dateString, bool endOfPeriod)
         {
             if (dateString == null)
             {
@@ -1618,7 +1676,8 @@ namespace FlowMatters.Source.WebServer
             return (result == null) ? TimeSeriesNotFound() : new SimpleTimeSeries(result);
         }
 
-        private Tuple<TimeSeriesLink,TimeSeries>[] MatchTimeSeries(string runId, string networkElement, string recordingElement, string variable)
+        private Tuple<TimeSeriesLink,TimeSeries>[] MatchTimeSeries(string runId, string networkElement, string recordingElement, string variable,
+            MatchTimings timings = null)
         {
             List<Tuple<TimeSeriesLink, TimeSeries>> result = new List<Tuple<TimeSeriesLink, TimeSeries>>();
             Run[] runs = RunsForId(runId);
@@ -1633,15 +1692,17 @@ namespace FlowMatters.Source.WebServer
             {
                 var row = entry.Item2;
                 var runNumber = entry.Item1;
+                timings?.Lookup.Start();
 #if BEFORE_RECORDING_ATTRIBUTES_REFACTOR
-                result.AddRange(row.ElementRecorder.GetResultList().Where(er=>MatchesVariable(row,er,variable)).Select(
+                var matches = row.ElementRecorder.GetResultList().Where(er=>MatchesVariable(row,er,variable)).ToList();
 #else
-                result.AddRange(row.ElementRecorder.GetResultsLookup().Where(er => MatchesVariable(row, er, variable)).Select(
+                var matches = row.ElementRecorder.GetResultsLookup().Where(er => MatchesVariable(row, er, variable)).ToList();
 #endif
-                    er =>
-                    {
-                        return new Tuple<TimeSeriesLink, TimeSeries>(RunSummary.BuildLink(er.Value,row,er.Key,runNumber),er.Value);
-                    }));
+                timings?.Lookup.Stop();
+                timings?.Links.Start();
+                result.AddRange(matches.Select(er =>
+                    new Tuple<TimeSeriesLink, TimeSeries>(RunSummary.BuildLink(er.Value,row,er.Key,runNumber),er.Value)));
+                timings?.Links.Stop();
             }
             return result.ToArray();
             //return row.ElementRecorder.GetResultList().FirstOrDefault(er =>
