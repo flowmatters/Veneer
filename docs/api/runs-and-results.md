@@ -350,7 +350,7 @@ also accepts a `@@`-delimited functional unit (see
 ### `GET …/variable/{variable}` — raw / windowed series
 
 ```
-GET /runs/{runId}/location/{ne}/element/{re}/variable/{v}?from={from}&to={to}&precision={p}&content={c}&timestep={agg}&aggfn={fn}
+GET /runs/{runId}/location/{ne}/element/{re}/variable/{v}?from={from}&to={to}&precision={p}&content={c}&stats={s}&timestep={agg}&aggfn={fn}
 ```
 
 | Query param | Meaning | Default |
@@ -359,6 +359,7 @@ GET /runs/{runId}/location/{ne}/element/{re}/variable/{v}?from={from}&to={to}&pr
 | `to` | end partial date | series end |
 | `precision` | decimal places to round to | full precision |
 | `content` | response shape — `full` or `headers` (see below) | omitted (legacy shape) |
+| `stats` | `false` leaves out `Min`/`Max`/`Mean`/`Sum` (see [Leaving out the stats](#leaving-out-the-stats)); `true` keeps them | `true` |
 | `timestep` | aggregation period (`annual`/`month`/`day`) | none (raw) |
 | `aggfn` | aggregation function when `timestep` is set (`sum`, else averaged) | `sum` |
 
@@ -370,7 +371,8 @@ GET /runs/{runId}/location/{ne}/element/{re}/variable/{v}?from={from}&to={to}&pr
 - **Errors** (from protocol `20261214`; before that, these failures reached the client as the
   web host's generic error page, not JSON, and nothing was logged):
   - `400`, a [`SimulationFault`](schemas.md#simulationfault) body: `from` or `to` is not
-    `yyyy`, `yyyy-MM` or `yyyy-MM-dd`; `from` is after `to`; or `precision` is not an integer.
+    `yyyy`, `yyyy-MM` or `yyyy-MM-dd`; `from` is after `to`; `precision` is not an integer; or
+    `stats` is neither `true` nor `false`.
   - `500`, a `SimulationFault` body: anything else failed. Veneer logs it.
 - **Windows**: when Source's own `TimeSeries.extract` throws for a window, the window is cut by
   position instead, keeping the series' name, units and `NoDataValue` (from protocol
@@ -418,6 +420,7 @@ values, and for fetching one series in a compact, self-describing form.
   and the invariant-culture `StartDate`/`EndDate`/`TimeStep` that define the date axis, with no
   values. (`RunSummary.StartDate` on `GET /runs/{n}` is *not* invariant-culture — prefer these.)
 - The parameter is honoured identically on the `/aggregated/{aggregation}` route below.
+- On a large run, add `stats=false` (below): the stats are most of a headers listing's time.
 
 ```http
 GET /runs/1/location/__all__/element/__all__/variable/__all__?content=headers HTTP/1.1
@@ -445,11 +448,29 @@ GET /runs/1/location/__all__/element/__all__/variable/__all__?content=headers HT
 }
 ```
 
+#### Leaving out the stats
+
+Added in protocol `20261214`. `stats=false` (any case) writes `Min`, `Max`, `Mean` and `Sum` as
+`null` and does not compute them. Every other field is unchanged, including `NoDataValue`, the
+locators and `StartDate`/`EndDate`/`TimeStep`, and so is the member order. It applies to every
+response shape (`content` omitted, `full` or `headers`) and on the `/aggregated/{aggregation}`
+route. `stats=true`, or no `stats`, keeps them; any other value, an empty `stats=` included, is a
+`400`. In CSV (`Accept: text/csv`) the stats rows show `NaN`.
+
+Computing the stats means reading every value of every series. For a run's stored results that
+can cost tens of milliseconds a series, so a `?content=headers` listing of thousands of series
+takes minutes with the stats and close to the time of `GET /runs/{runId}` without them. A server
+older than `20261214` ignores the parameter and still sends the stats.
+
+```http
+GET /runs/1/location/__all__/element/__all__/variable/__all__?content=headers&stats=false HTTP/1.1
+```
+
 ### `GET …/variable/{variable}/aggregated/{aggregation}` — aggregated series
 
 Same as above, but `{aggregation}` (`annual`/`month`/`day`) is a **path** segment and the
 aggregation function is fixed to **`sum`** (you cannot override it with `aggfn` here). Accepts
-`from`, `to`, `precision` and `content` query params.
+`from`, `to`, `precision`, `content` and `stats` query params.
 
 - **Response**: `TimeSeriesResponse` (as above)
 - **veneer-py**: used by `v.retrieve_multiple_time_series(..., timestep='monthly')` and by the

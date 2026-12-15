@@ -139,7 +139,7 @@ request. All inherit the common metadata `TimeSeriesReponseMeta`.
 | `StartDate` / `EndDate` | string | |
 | `TimeStep` | string | e.g. `Daily` |
 | `NoDataValue` | number \| null | Sentinel for gaps |
-| `Min` / `Max` / `Mean` / `Sum` | number \| null | Summary stats; `null` when non-finite (e.g. `Max` of a series holding +∞) |
+| `Min` / `Max` / `Mean` / `Sum` | number \| null | Summary stats; `null` when non-finite (e.g. `Max` of a series holding +∞), or when the request had [`stats=false`](runs-and-results.md#leaving-out-the-stats) |
 
 ### SimpleTimeSeries
 `ExchangeObjects/SimpleTimeSeries.cs` — extends the meta above with explicit dated events.

@@ -147,7 +147,8 @@ Veneer does not use a single uniform error envelope. There are three patterns:
    problems, at `400 Bad Request` (malformed request) or `409 Conflict` (no scenario loaded,
    or a run claimed/in progress). From protocol `20261214` the time series `GET`s under
    `/runs/{runId}/location/…` throw it too: `400 Bad Request` for a bad `from`/`to`, `from`
-   after `to`, or a non-integer `precision`, and `500 Internal Server Error` for anything else.
+   after `to`, a non-integer `precision` or a `stats` other than `true`/`false`, and
+   `500 Internal Server Error` for anything else.
 
 Other notable status codes:
 
@@ -155,7 +156,7 @@ Other notable status codes:
 |--------|-------|---------|
 | `302 Found` | `POST /runs` | Run completed; `Location` header points at the new run |
 | `403 Forbidden` | `POST /ironpython` | Scripting is disabled on the server |
-| `400 Bad Request` | `POST /scenario/{scenario}`, `POST /inputSets/{name}/{action}`, `POST /functions/evaluate`, `POST /runs`, time series `GET`s | Invalid operation (e.g. setting a scenario while running in the GUI; an action other than `run`; a malformed evaluate request; an invalid `SelectedRecorderSets`; a bad `from`/`to`/`precision`) |
+| `400 Bad Request` | `POST /scenario/{scenario}`, `POST /inputSets/{name}/{action}`, `POST /functions/evaluate`, `POST /runs`, time series `GET`s | Invalid operation (e.g. setting a scenario while running in the GUI; an action other than `run`; a malformed evaluate request; an invalid `SelectedRecorderSets`; a bad `from`/`to`/`precision`/`stats`) |
 | `404 Not Found` | `POST /runs/cancel` | No active run to cancel |
 
 Because the framework also produces its own faults for malformed requests

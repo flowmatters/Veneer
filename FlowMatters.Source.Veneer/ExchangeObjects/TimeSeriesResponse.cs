@@ -36,7 +36,8 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects
             
         }
 
-        public TimeSeriesReponseMeta(TimeSeries source)
+        /// <param name="includeStats">false leaves Min/Max/Mean/Sum uncomputed, written as null</param>
+        public TimeSeriesReponseMeta(TimeSeries source, bool includeStats = true)
         {
             if (source == null)
             {
@@ -47,10 +48,18 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects
             Name = source.name;
             Units = source.units.ShortName;
             NoDataValue = source.NullValue;
-            Min = source.Min;
-            Max = source.Max;
-            Mean = source.average();
-            Sum = source.total();
+            if (includeStats)
+            {
+                Min = source.Min;
+                Max = source.Max;
+                Mean = source.average();
+                Sum = source.total();
+            }
+            else
+            {
+                // Not computed (?stats=false). NaN goes out as null; see JsonNumbers.
+                Min = Max = Mean = Sum = double.NaN;
+            }
             StartDate = source.Start.ToString(CultureInfo.InvariantCulture);
             EndDate = source.End.ToString(CultureInfo.InvariantCulture);
             TimeStep = source.timeStep.Name;
@@ -134,7 +143,8 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects
         [DataMember]
         public string FunctionalUnit;
 
-        public TimeSeriesFullSummary(TimeSeriesLink link, TimeSeries source) : base(source)
+        public TimeSeriesFullSummary(TimeSeriesLink link, TimeSeries source, bool includeStats = true)
+            : base(source, includeStats)
         {
             RunNumber = link.RunNumber;
             SingleURL = link.TimeSeriesUrl;

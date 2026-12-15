@@ -92,14 +92,14 @@ namespace FlowMatters.Source.Veneer
         [WebInvoke(Method = "GET", ResponseFormat = WebMessageFormat.Json, UriTemplate = UriTemplates.TimeSeries)]
         TimeSeriesResponse GetTimeSeries(string runId, string networkElement, string recordingElement,
                                                 string variable, string fromDate, string toDate, string precision,
-                                                string content, string aggregation, string aggfn);
+                                                string content, string aggregation, string aggfn, string stats);
 
         [OperationContract]
         [WebInvoke(Method = "GET", ResponseFormat = WebMessageFormat.Json,
                    UriTemplate = UriTemplates.AggregatedTimeSeries)]
         TimeSeriesResponse GetAggregatedTimeSeries(string runId, string networkElement, string recordingElement,
                                                    string variable, string aggregation, string fromDate, string toDate,
-                                                   string precision, string content);
+                                                   string precision, string content, string stats);
 
         [OperationContract]
         [WebInvoke(Method = "GET", ResponseFormat = WebMessageFormat.Json, UriTemplate = UriTemplates.TabulatedResults)]
