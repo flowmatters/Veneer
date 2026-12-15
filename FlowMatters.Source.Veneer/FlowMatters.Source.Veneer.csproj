@@ -270,6 +270,7 @@
     <Compile Include="ExchangeObjects\DictResponse.cs" />
     <Compile Include="ExchangeObjects\GeoJSONCoverage.cs" />
     <Compile Include="ExchangeObjects\GeoJSONFeature.cs" />
+    <Compile Include="ExchangeObjects\JsonNumbers.cs" />
     <Compile Include="ExchangeObjects\ListResponse.cs" />
     <Compile Include="ExchangeObjects\ModelTableIndex.cs" />
     <Compile Include="ExchangeObjects\MultipleTimeSeries.cs" />
@@ -320,6 +321,7 @@
     <Compile Include="Tests\OneShotLifecycleTests.cs" />
     <Compile Include="Tests\TriggerRunGuardTests.cs" />
     <Compile Include="Tests\TimeSeriesWindowTests.cs" />
+    <Compile Include="Tests\NonFiniteJsonTests.cs" />
     <Compile Include="Tests\RecorderSetSelectionTests.cs" />
     <Compile Include="Tests\ExpressionSubstitutionTests.cs" />
     <Compile Include="Tests\EvaluateItemTests.cs" />

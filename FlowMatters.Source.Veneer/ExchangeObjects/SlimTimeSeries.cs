@@ -31,7 +31,11 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects
             }
         }
 
-        [DataMember]
         public double[] Values;
+
+        // On the wire a non-finite value is null (see JsonNumbers). The copy is made per series,
+        // as the serializer reaches it.
+        [DataMember(Name = "Values")]
+        private double?[] ValuesJson { get => JsonNumbers.ToJson(Values); set => Values = JsonNumbers.FromJson(value); }
     }
 }
