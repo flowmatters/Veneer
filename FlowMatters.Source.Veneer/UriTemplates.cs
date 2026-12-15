@@ -10,7 +10,7 @@ namespace FlowMatters.Source.Veneer
 
         public const string TimeSeriesBase = RunResults + Recordable;
 
-        public const string TimeSeriesQuery = "?from={fromDate}&to={toDate}&precision={precision}";
+        public const string TimeSeriesQuery = "?from={fromDate}&to={toDate}&precision={precision}&content={content}";
 
         public const string TimeStepOptions = "&timestep={aggregation}&aggfn={aggfn}";
 
@@ -51,6 +51,10 @@ namespace FlowMatters.Source.Veneer
 
         public const string Link = "/network/link/{linkId}";
 
+        public const string LateralLink = "/network/lateral_link/{linkId}";
+
+        public const string ConveyanceLink = "/network/conveyance_link/{linkId}";
+
         public const string Catchments = "/network/catchments";
 
         public const string Catchment = "/network/catchments/{catchmentId}";
@@ -60,6 +64,8 @@ namespace FlowMatters.Source.Veneer
         public const string InputSet = "/inputSets/{inputSetName}";
 
         public const string RunInputSet = "/inputSets/{inputSetName}/{action}";
+
+        public const string RecorderSets = "/recorderSets";
 
         public const string DataSources = "/dataSources";
 
