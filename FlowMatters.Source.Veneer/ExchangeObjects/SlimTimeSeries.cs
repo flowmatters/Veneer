@@ -13,7 +13,8 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects
     [DataContract]
     public class SlimTimeSeries : TimeSeriesFullSummary
     {
-        public SlimTimeSeries(TimeSeriesLink link, TimeSeries source) : base(link,source)
+        public SlimTimeSeries(TimeSeriesLink link, TimeSeries source, bool includeStats = true)
+            : base(link, source, includeStats)
         {
             Values = source.ToArray();
         }

@@ -753,10 +753,10 @@ namespace FlowMatters.Source.WebServer
         [WebInvoke(Method = "GET", ResponseFormat = WebMessageFormat.Json, UriTemplate = UriTemplates.TimeSeries)]
         public TimeSeriesResponse GetTimeSeries(string runId, string networkElement, string recordingElement,
                                               string variable,string fromDate, string toDate,string precision,
-                                              string content, string aggregation, string aggfn)
+                                              string content, string aggregation, string aggfn, string stats)
         {
             Log(String.Format("Requested time series {0}/{1}/{2}/{3}",runId,networkElement,recordingElement,variable));
-            return GetTimeSeriesInternal(runId, networkElement, recordingElement, variable, aggregation, aggfn, fromDate, toDate,precision,content);
+            return GetTimeSeriesInternal(runId, networkElement, recordingElement, variable, aggregation, aggfn, fromDate, toDate,precision,content,stats);
         }
 
         [OperationContract]
@@ -764,20 +764,20 @@ namespace FlowMatters.Source.WebServer
             UriTemplate = UriTemplates.AggregatedTimeSeries)]
         public TimeSeriesResponse GetAggregatedTimeSeries(string runId, string networkElement, string recordingElement,
                                               string variable, string aggregation, string fromDate, string toDate, string precision,
-                                              string content)
+                                              string content, string stats)
         {
             Log(String.Format("Requested {4} time series {0}/{1}/{2}/{3}", runId, networkElement, recordingElement, variable,aggregation));
-            return GetTimeSeriesInternal(runId, networkElement, recordingElement, variable, aggregation,"sum" , fromDate,toDate,precision,content);
+            return GetTimeSeriesInternal(runId, networkElement, recordingElement, variable, aggregation,"sum" , fromDate,toDate,precision,content,stats);
         }
 
         private TimeSeriesResponse GetTimeSeriesInternal(string runId, string networkElement, string recordingElement,
             string variable, string aggregation,string aggregationFunction, string fromDate, string toDate, string precision,
-            string content)
+            string content, string stats)
         {
             try
             {
                 return GetTimeSeriesCore(runId, networkElement, recordingElement, variable, aggregation,
-                    aggregationFunction, fromDate, toDate, precision, content);
+                    aggregationFunction, fromDate, toDate, precision, content, stats);
             }
             catch (WebFaultException<SimulationFault>)
             {
@@ -794,7 +794,7 @@ namespace FlowMatters.Source.WebServer
 
         private TimeSeriesResponse GetTimeSeriesCore(string runId, string networkElement, string recordingElement,
             string variable, string aggregation,string aggregationFunction, string fromDate, string toDate, string precision,
-            string content)
+            string content, string stats)
         {
             // ?content= modes. Both force the MultipleTimeSeries shape regardless of match count,
             // so a single-series fetch is compact and carries its own locator fields.
@@ -808,6 +808,13 @@ namespace FlowMatters.Source.WebServer
                 WebOperationContext.Current.OutgoingResponse.StatusCode = HttpStatusCode.BadRequest;
                 return null;
             }
+
+            // ?stats=false leaves Min/Max/Mean/Sum out (written as null). On stored run results they
+            // are most of a headers listing's time, and a client enumerating a run rarely needs them.
+            bool includeStats;
+            if (!TryParseStats(stats, out includeStats))
+                throw Fault(HttpStatusCode.BadRequest, new ArgumentException(
+                    string.Format("stats must be true or false ({0})", stats)));
 
             // A headers listing enumerates a whole run, and on a large model it has been slow: time
             // its phases (log only) so one request shows where the time goes.
@@ -855,19 +862,22 @@ namespace FlowMatters.Source.WebServer
                 if (!Int32.TryParse(precision, NumberStyles.Integer, CultureInfo.InvariantCulture, out decimalPlaces))
                     throw Fault(HttpStatusCode.BadRequest, new ArgumentException(
                         string.Format("precision must be an integer ({0})", precision)));
-                result = TransformTimeSeriesCollection(result, ts => ts.Round(decimalPlaces) as TimeSeries);
+                // In a headers listing rounding only changes the stats; without them it would copy
+                // every series for nothing.
+                if (!headersOnly || includeStats)
+                    result = TransformTimeSeriesCollection(result, ts => ts.Round(decimalPlaces) as TimeSeries);
             }
 
             if (result.Length == 1 && !forceMultiple)
-                return SimpleTimeSeries(result[0].Item2);
+                return SimpleTimeSeries(result[0].Item2, includeStats);
             var summarising = System.Diagnostics.Stopwatch.StartNew();
-            var response = CreateMultipleTimeSeries(result, !headersOnly);
+            var response = CreateMultipleTimeSeries(result, !headersOnly, includeStats);
             summarising.Stop();
             if (timings != null)
                 Log(string.Format(CultureInfo.InvariantCulture,
-                    "Headers for run {0}: {1} series; matching {2} ms (row filtering {3} ms, results lookup {4} ms, links {5} ms); summaries {6} ms",
+                    "Headers for run {0}: {1} series, stats {7}; matching {2} ms (row filtering {3} ms, results lookup {4} ms, links {5} ms); summaries {6} ms",
                     runId, result.Length, matching.ElapsedMilliseconds, timings.Rows.ElapsedMilliseconds,
-                    timings.Lookup.ElapsedMilliseconds, timings.Links.ElapsedMilliseconds, summarising.ElapsedMilliseconds));
+                    timings.Lookup.ElapsedMilliseconds, timings.Links.ElapsedMilliseconds, summarising.ElapsedMilliseconds, includeStats ? "on" : "off"));
             return response;
         }
 
@@ -879,6 +889,16 @@ namespace FlowMatters.Source.WebServer
             public readonly System.Diagnostics.Stopwatch Rows = new System.Diagnostics.Stopwatch();
             public readonly System.Diagnostics.Stopwatch Lookup = new System.Diagnostics.Stopwatch();
             public readonly System.Diagnostics.Stopwatch Links = new System.Diagnostics.Stopwatch();
+        }
+
+        /// <summary>
+        /// The <c>stats</c> query value: absent or <c>true</c> keeps Min/Max/Mean/Sum, <c>false</c>
+        /// leaves them out (any case). Anything else is refused, so a typo is not silently ignored.
+        /// </summary>
+        internal static bool TryParseStats(string stats, out bool includeStats)
+        {
+            includeStats = stats == null || string.Equals(stats, "true", StringComparison.OrdinalIgnoreCase);
+            return includeStats || string.Equals(stats, "false", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>A from/to value <see cref="ParsePartialDate"/> refused: the client's error (400).</summary>
@@ -934,11 +954,11 @@ namespace FlowMatters.Source.WebServer
         }
 
         private TimeSeriesResponse CreateMultipleTimeSeries(Tuple<TimeSeriesLink, TimeSeries>[] result,
-            bool includeValues = true)
+            bool includeValues = true, bool includeStats = true)
         {
             if (result.Length == 0)
                 return TimeSeriesNotFound();
-            return new MultipleTimeSeries(result, includeValues);
+            return new MultipleTimeSeries(result, includeValues, includeStats);
         }
 
         [OperationContract]
@@ -1687,10 +1707,10 @@ namespace FlowMatters.Source.WebServer
             return fallback;
         }
 
-        private SimpleTimeSeries SimpleTimeSeries(TimeSeries result)
+        private SimpleTimeSeries SimpleTimeSeries(TimeSeries result, bool includeStats = true)
         {
             //WebOperationContext.Current.OutgoingResponse.Headers.Add("Access-Control-Allow-Origin", "*");
-            return (result == null) ? TimeSeriesNotFound() : new SimpleTimeSeries(result);
+            return (result == null) ? TimeSeriesNotFound() : new SimpleTimeSeries(result, includeStats);
         }
 
         private Tuple<TimeSeriesLink,TimeSeries>[] MatchTimeSeries(string runId, string networkElement, string recordingElement, string variable,

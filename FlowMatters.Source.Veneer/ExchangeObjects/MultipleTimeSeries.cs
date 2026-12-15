@@ -20,12 +20,13 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects
             TimeSeries = new[] {tsMeta};
         }
 
-        public MultipleTimeSeries(Tuple<TimeSeriesLink, TimeSeries>[] src,bool includeValues = true)
+        public MultipleTimeSeries(Tuple<TimeSeriesLink, TimeSeries>[] src, bool includeValues = true,
+            bool includeStats = true)
         {
             if(includeValues)
-                TimeSeries = src.Select(item => new SlimTimeSeries(item.Item1,item.Item2)).ToArray();
+                TimeSeries = src.Select(item => new SlimTimeSeries(item.Item1, item.Item2, includeStats)).ToArray();
             else
-                TimeSeries = src.Select(item => new TimeSeriesFullSummary(item.Item1, item.Item2)).ToArray();
+                TimeSeries = src.Select(item => new TimeSeriesFullSummary(item.Item1, item.Item2, includeStats)).ToArray();
         }
     }
 }

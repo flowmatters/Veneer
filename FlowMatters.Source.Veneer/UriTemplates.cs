@@ -13,7 +13,7 @@ namespace FlowMatters.Source.WebServer
 
         public const string TimeSeriesBase = RunResults + Recordable;
 
-        public const string TimeSeriesQuery = "?from={fromDate}&to={toDate}&precision={precision}&content={content}";
+        public const string TimeSeriesQuery = "?from={fromDate}&to={toDate}&precision={precision}&content={content}&stats={stats}";
 
         public const string TimeStepOptions = "&timestep={aggregation}&aggfn={aggfn}";
 

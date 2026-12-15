@@ -15,7 +15,7 @@ namespace FlowMatters.Source.WebServer.ExchangeObjects
     [DataContract]
     public class SimpleTimeSeries : TimeSeriesReponseMeta
     {
-        public SimpleTimeSeries(TimeSeries source):base(source)
+        public SimpleTimeSeries(TimeSeries source, bool includeStats = true) : base(source, includeStats)
         {
             if (source == null)
             {

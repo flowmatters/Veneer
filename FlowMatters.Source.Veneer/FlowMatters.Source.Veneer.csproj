@@ -322,6 +322,7 @@
     <Compile Include="Tests\TriggerRunGuardTests.cs" />
     <Compile Include="Tests\TimeSeriesWindowTests.cs" />
     <Compile Include="Tests\NonFiniteJsonTests.cs" />
+    <Compile Include="Tests\HeadersStatsTests.cs" />
     <Compile Include="Tests\RecorderSetSelectionTests.cs" />
     <Compile Include="Tests\ExpressionSubstitutionTests.cs" />
     <Compile Include="Tests\EvaluateItemTests.cs" />
