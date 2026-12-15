@@ -81,11 +81,25 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects
         [DataMember]
         public string StartDate, EndDate;
 
-        [DataMember]
         public double NoDataValue;
 
-        [DataMember]
         public double Min, Max, Mean, Sum;
+
+        // On the wire a non-finite number is null (see JsonNumbers). The fields stay double.
+        [DataMember(Name = "NoDataValue")]
+        private double? NoDataValueJson { get => JsonNumbers.ToJson(NoDataValue); set => NoDataValue = JsonNumbers.FromJson(value); }
+
+        [DataMember(Name = "Min")]
+        private double? MinJson { get => JsonNumbers.ToJson(Min); set => Min = JsonNumbers.FromJson(value); }
+
+        [DataMember(Name = "Max")]
+        private double? MaxJson { get => JsonNumbers.ToJson(Max); set => Max = JsonNumbers.FromJson(value); }
+
+        [DataMember(Name = "Mean")]
+        private double? MeanJson { get => JsonNumbers.ToJson(Mean); set => Mean = JsonNumbers.FromJson(value); }
+
+        [DataMember(Name = "Sum")]
+        private double? SumJson { get => JsonNumbers.ToJson(Sum); set => Sum = JsonNumbers.FromJson(value); }
 
         [DataMember]
         public string TimeStep;

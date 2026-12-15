@@ -1,4 +1,5 @@
 ﻿using System.Runtime.Serialization;
+using FlowMatters.Source.Veneer.ExchangeObjects;
 
 namespace FlowMatters.Source.WebServer.ExchangeObjects
 {
@@ -6,6 +7,10 @@ namespace FlowMatters.Source.WebServer.ExchangeObjects
     public class TimeSeriesEvent
     {
         [DataMember] public string Date;
-        [DataMember] public double Value;
+        public double Value;
+
+        // On the wire a non-finite value is null (see JsonNumbers).
+        [DataMember(Name = "Value")]
+        private double? ValueJson { get => JsonNumbers.ToJson(Value); set => Value = JsonNumbers.FromJson(value); }
     }
 }

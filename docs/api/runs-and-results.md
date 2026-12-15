@@ -367,6 +367,16 @@ GET /runs/{runId}/location/{ne}/element/{re}/variable/{v}?from={from}&to={to}&pr
   for one match, or a [`MultipleTimeSeries`](schemas.md#multipletimeseries) when the path
   matches several series (e.g. via `__all__`).
 - **`404 Not Found`** with a `null` body when nothing matches.
+- **Errors** (from protocol `20261214`; before that, these failures reached the client as the
+  web host's generic error page, not JSON, and nothing was logged):
+  - `400`, a [`SimulationFault`](schemas.md#simulationfault) body: `from` or `to` is not
+    `yyyy`, `yyyy-MM` or `yyyy-MM-dd`; `from` is after `to`; or `precision` is not an integer.
+  - `500`, a `SimulationFault` body: anything else failed. Veneer logs it.
+- **Windows**: when Source's own `TimeSeries.extract` throws for a window, the window is cut by
+  position instead, keeping the series' name, units and `NoDataValue` (from protocol
+  `20261214`). Veneer logs one warning per request, with the first exception in full.
+- **Non-finite numbers** in values and stats are `null` (from protocol `20261214`); see
+  [JSON serialisation notes](overview.md#json-serialisation-notes).
 - **veneer-py**: `v.retrieve_time_series_url(url)` /
   `v.retrieve_multiple_time_series(run, criteria, timestep)`
 

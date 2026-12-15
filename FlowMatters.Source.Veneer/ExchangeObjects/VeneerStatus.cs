@@ -15,7 +15,7 @@ namespace FlowMatters.Source.Veneer.ExchangeObjects
     [DataContract]
     public class VeneerStatus
     {
-        public const int PROTOCOL_VERSION = 20261104;
+        public const int PROTOCOL_VERSION = 20261214;
         public VeneerStatus(RiverSystemScenario s)
         {
             Version = PROTOCOL_VERSION;

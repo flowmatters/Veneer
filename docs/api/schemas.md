@@ -8,8 +8,9 @@ parentheses where helpful.
 Each type lists its source file. Unless stated otherwise, fields map 1:1 to `[DataMember]`
 properties.
 
-> **Reminder:** time series values can be the literal tokens `INF`/`-INF`; gaps use
-> `NoDataValue`; dates are strings. See [overview.md](overview.md#json-serialisation-notes).
+> **Reminder:** a non-finite time series number is `null` (from protocol `20261214`; before
+> that, the bare tokens `INF`/`-INF`/`NaN`); gaps use `NoDataValue`; dates are strings. See
+> [overview.md](overview.md#json-serialisation-notes).
 
 ---
 
@@ -113,7 +114,7 @@ An empty object `{}` runs with the scenario's configured settings.
 | `PercentComplete` | number | 0–100, only when running |
 
 ### SimulationFault
-`ExchangeObjects/SimulationFault.cs` · fault body of `POST /runs` (400/409/500), `POST /runs/cancel` (500), `GET /runs/{runId}` (500), and `POST /functions/evaluate` (400/409)
+`ExchangeObjects/SimulationFault.cs` · fault body of `POST /runs` (400/409/500), `POST /runs/cancel` (500), `GET /runs/{runId}` (500), the time series `GET`s under `/runs/{runId}/location/…` (400/500), and `POST /functions/evaluate` (400/409)
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -137,8 +138,8 @@ request. All inherit the common metadata `TimeSeriesReponseMeta`.
 | `Units` | string | |
 | `StartDate` / `EndDate` | string | |
 | `TimeStep` | string | e.g. `Daily` |
-| `NoDataValue` | number | Sentinel for gaps |
-| `Min` / `Max` / `Mean` / `Sum` | number | Summary stats |
+| `NoDataValue` | number \| null | Sentinel for gaps |
+| `Min` / `Max` / `Mean` / `Sum` | number \| null | Summary stats; `null` when non-finite (e.g. `Max` of a series holding +∞) |
 
 ### SimpleTimeSeries
 `ExchangeObjects/SimpleTimeSeries.cs` — extends the meta above with explicit dated events.
@@ -156,7 +157,7 @@ Returned for a single-match time series GET; also the request/response body for
 | Field | Type |
 |-------|------|
 | `Date` | string |
-| `Value` | number |
+| `Value` | number \| null |
 
 ### TimeSeriesFullSummary
 `ExchangeObjects/TimeSeriesResponse.cs` — the meta fields plus locators, with **no values**.
@@ -177,7 +178,7 @@ per-event dates). Used in bulk/`__all__` retrieval and for `?content=full`.
 | Field | Type | Notes |
 |-------|------|-------|
 | *(all `TimeSeriesFullSummary` fields)* | | |
-| `Values` | number[] | Values in series order |
+| `Values` | (number \| null)[] | Values in series order; `null` where non-finite |
 
 ### MultipleTimeSeries
 `ExchangeObjects/MultipleTimeSeries.cs` — wrapper returned when a request matches several

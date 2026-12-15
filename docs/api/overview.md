@@ -45,11 +45,18 @@ The server serialises via WCF `DataContract`/`DataMember`. A few consequences wo
   `POST /functions/evaluate` ([`EvaluateRequest`](schemas.md#evaluaterequest) /
   [`EvaluateResponse`](schemas.md#evaluateresponse) and friends), whose fields (`token`,
   `id`, `items`, `results`, …) are lowercase too.
-- **Infinities**: time series values that are infinite are emitted as the JSON tokens `INF`
-  and `-INF` (not valid JSON numbers). veneer-py rewrites these to `Infinity` before parsing;
-  a strict JSON parser will choke on them, so handle this if you write your own client.
+- **Non-finite numbers** (+∞, −∞, NaN) in a time series' values (`Values`, `Events[].Value`)
+  and stats (`Min`, `Max`, `Mean`, `Sum`, `NoDataValue`) are written as `null`, **from protocol
+  `20261214`**. All three map to the same `null`, so a client can't tell them apart. Before that,
+  they were the bare tokens `INF`, `-INF` and `NaN`, which are not JSON: a strict parser rejects
+  the whole response, and veneer-py rewrites only an `INF` that follows `":` (a stat or an event
+  value, not an element of a `Values` array). In a request body, a `null` value is read as NaN, and
+  the bare tokens are still read as before, so a `GET` then `PUT` of
+  `/variables/{name}/TimeSeries` turns ±∞ into NaN. The same applies wherever these types are
+  returned: data source details, `/variables/{name}/TimeSeries`, and `/ironpython` results that
+  are a time series.
 - **`NoDataValue`**: time series carry a `NoDataValue` (often a large sentinel). Gaps are
-  represented with that value rather than `null`.
+  represented with that value, not `null`; `null` means a non-finite number (above).
 - **Dates** in payloads are strings (see below), not JSON dates.
 
 ## Date and number conventions
@@ -138,7 +145,9 @@ Veneer does not use a single uniform error envelope. There are three patterns:
    in progress, or an earlier run is still stopping) or `500 Internal Server Error` (the run
    threw). `POST /functions/evaluate` throws the same fault type for its own request-level
    problems, at `400 Bad Request` (malformed request) or `409 Conflict` (no scenario loaded,
-   or a run claimed/in progress).
+   or a run claimed/in progress). From protocol `20261214` the time series `GET`s under
+   `/runs/{runId}/location/…` throw it too: `400 Bad Request` for a bad `from`/`to`, `from`
+   after `to`, or a non-integer `precision`, and `500 Internal Server Error` for anything else.
 
 Other notable status codes:
 
@@ -146,7 +155,7 @@ Other notable status codes:
 |--------|-------|---------|
 | `302 Found` | `POST /runs` | Run completed; `Location` header points at the new run |
 | `403 Forbidden` | `POST /ironpython` | Scripting is disabled on the server |
-| `400 Bad Request` | `POST /scenario/{scenario}`, `POST /inputSets/{name}/{action}`, `POST /functions/evaluate`, `POST /runs` | Invalid operation (e.g. setting a scenario while running in the GUI; an action other than `run`; a malformed evaluate request; an invalid `SelectedRecorderSets`) |
+| `400 Bad Request` | `POST /scenario/{scenario}`, `POST /inputSets/{name}/{action}`, `POST /functions/evaluate`, `POST /runs`, time series `GET`s | Invalid operation (e.g. setting a scenario while running in the GUI; an action other than `run`; a malformed evaluate request; an invalid `SelectedRecorderSets`; a bad `from`/`to`/`precision`) |
 | `404 Not Found` | `POST /runs/cancel` | No active run to cancel |
 
 Because the framework also produces its own faults for malformed requests
@@ -171,7 +180,7 @@ In practice this means any origin is allowed. There is no credentialed-CORS conf
 ## Protocol version
 
 `GET /` returns a [`VeneerStatus`](schemas.md#veneerstatus) whose `Version` field is the
-**protocol version** — an integer date stamp (currently `20261104`). Clients can read this to
+**protocol version** — an integer date stamp (currently `20261214`). Clients can read this to
 detect API-surface changes. The constant lives in
 [`VeneerStatus.cs`](../../FlowMatters.Source.Veneer/ExchangeObjects/VeneerStatus.cs) as
 `PROTOCOL_VERSION` and is bumped whenever the REST surface changes.
@@ -181,7 +190,8 @@ detect API-surface changes. The constant lives in
 The reference Python client, [veneer-py](https://github.com/flowmatters/veneer-py), wraps all
 of this. Its low-level helpers are:
 
-- `retrieve_json(url)` — GET + parse JSON (rewrites `INF`/`-INF`)
+- `retrieve_json(url)` — GET + parse JSON (rewrites `INF`/`-INF` after `":`; from protocol
+  `20261214` there is none to rewrite, and a non-finite value arrives as `None`)
 - `retrieve_csv(url)` — GET with `Accept: text/csv`
 - `update_json(url, data)` — PUT JSON
 - `post_json(url, data)` — POST JSON

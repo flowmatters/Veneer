@@ -12,7 +12,7 @@ The `Veneer` client builds its base URL as
 
 | Helper | HTTP | Notes |
 |--------|------|-------|
-| `retrieve_json(url, allow_status=None)` | GET | Parses JSON; rewrites `INF`/`-INF` → `Infinity`. In file mode appends `.json`. |
+| `retrieve_json(url, allow_status=None)` | GET | Parses JSON; rewrites `INF`/`-INF` after `":` → `Infinity` (not inside a `Values` array). From protocol `20261214` a non-finite value is `null`, parsed as `None`. In file mode appends `.json`. |
 | `retrieve_csv(url, **kwargs)` | GET | Sends `Accept: text/csv`; parses with `read_veneer_csv`. |
 | `update_json(url, data, run_async=False)` | PUT | `Content-Type: application/json`. |
 | `post_json(url, data=None, run_async=False)` | POST | `Content-Type: application/json`; returns `(status, body)`. |
