@@ -113,12 +113,16 @@ def clear_directory(folder):
 		except Exception as e:
 			logger.warning('Failed to clear %s: %s' % (file_path, e))
 		
-def flatten_subdirectory(parent, subdir_name, ref_sizes=None):
+def flatten_subdirectory(parent, subdir_name, ref_sizes=None, reference_roots=(), always_keep=()):
 	"""Merge contents of parent/subdir_name/ into parent/, then remove the subdirectory.
 	The .NET 8 SDK copies all referenced assemblies into the output, so the subdirectory
 	contains Source DLLs that we don't want in the compiled output. We skip files that are
 	identical to Source references (same name AND size). Files with the same name but
-	different size are kept — Veneer needs a different version than Source ships."""
+	different size are kept — Veneer needs a different version than Source ships.
+
+	Inside the subdirectory's own folders, a file is also skipped when it is identical to
+	Source's file at the same relative path under one of reference_roots (see
+	copy_tree_filtered). Names matching always_keep are never skipped."""
 	subdir_path = os.path.join(parent, subdir_name)
 	if not os.path.isdir(subdir_path):
 		return
@@ -138,19 +142,24 @@ def flatten_subdirectory(parent, subdir_name, ref_sizes=None):
 				for sub_item in os.listdir(src):
 					sub_src = os.path.join(src, sub_item)
 					sub_dst = os.path.join(dst, sub_item)
-					if not os.path.isdir(sub_src) and is_same_as_reference(sub_src, ref_sizes):
-						skipped += 1
-						continue
+					sub_rel = os.path.join(item, sub_item)
 					if os.path.isdir(sub_src):
 						if os.path.exists(sub_dst):
 							rmtree(sub_dst)
-						copytree(sub_src, sub_dst)
-					else:
-						copyfile(sub_src, sub_dst)
+						done, left = copy_tree_filtered(sub_src, sub_dst, sub_rel, reference_roots, always_keep)
+						copied += done
+						skipped += left
+						continue
+					if is_same_as_reference(sub_src, ref_sizes) or \
+							is_same_as_source_file(sub_src, sub_rel, reference_roots, always_keep):
+						skipped += 1
+						continue
+					copyfile(sub_src, sub_dst)
 					copied += 1
 			else:
-				copytree(src, dst)
-				copied += 1
+				done, left = copy_tree_filtered(src, dst, item, reference_roots, always_keep)
+				copied += done
+				skipped += left
 		else:
 			copyfile(src, dst)
 			copied += 1
@@ -198,6 +207,78 @@ def is_same_as_reference(filepath, ref_sizes):
 	if name not in ref_sizes:
 		return False
 	return os.path.getsize(filepath) == ref_sizes[name]
+
+def is_same_as_source_file(filepath, relpath, reference_roots, always_keep=()):
+	"""Return True if a reference root holds a file at the same relative path and of the
+	same size: Source's own copy of a file the build put in a subfolder of its output.
+	A name matching always_keep is never the same, so it is always harvested."""
+	if always_keep and matches_any(os.path.basename(filepath), always_keep):
+		return False
+	size = os.path.getsize(filepath)
+	for root in reference_roots:
+		candidate = os.path.join(root, relpath)
+		if os.path.isfile(candidate) and os.path.getsize(candidate) == size:
+			return True
+	return False
+
+def copy_tree_filtered(src, dst, relpath, reference_roots, always_keep=()):
+	"""Copy the folder src to dst, leaving out every file identical to Source's file at
+	the same relative path (is_same_as_source_file). relpath is src's path relative to the
+	top of the output, which is also where Source keeps its copy relative to a reference
+	root. A folder left with nothing is not created. With no reference roots this is a
+	plain copy. Returns (files copied, files skipped)."""
+	if not reference_roots:
+		copytree(src, dst)
+		return sum(len(files) for _d, _dirs, files in os.walk(dst)), 0
+	copied = 0
+	skipped = 0
+	for dirpath, _dirnames, filenames in os.walk(src):
+		rel_dir = os.path.relpath(dirpath, src)
+		for name in filenames:
+			source_file = os.path.join(dirpath, name)
+			rel = os.path.normpath(os.path.join(relpath, rel_dir, name))
+			if is_same_as_source_file(source_file, rel, reference_roots, always_keep):
+				skipped += 1
+				continue
+			target_dir = os.path.normpath(os.path.join(dst, rel_dir))
+			os.makedirs(target_dir, exist_ok=True)
+			copyfile(source_file, os.path.join(target_dir, name))
+			copied += 1
+	return copied, skipped
+
+def harvest_artifacts(effective_source, version_dest, references, ref_sizes, reference_roots,
+		always_keep=(), keep=False):
+	"""Copy the build output in effective_source into version_dest, leaving out Source's
+	own files unless keep is set.
+
+	At the top level: with ref_sizes (CoreWCF), a file with the same name AND size as a
+	staged reference is left out; without (WCF), any file named like a staged reference
+	is, less the always_keep names. In subfolders, at any depth: a file identical to
+	Source's file at the same relative path under one of reference_roots is left out
+	(copy_tree_filtered), and always_keep names are kept."""
+	for artifact in glob(effective_source + os.path.sep + "*"):
+		basename = os.path.basename(artifact)
+		if not keep:
+			if ref_sizes:
+				# CoreWCF: skip only if identical to Source reference
+				if not os.path.isdir(artifact) and is_same_as_reference(artifact, ref_sizes):
+					continue
+			else:
+				# WCF: original basename-only filter, less the always-keep names
+				if basename in references and not (always_keep and matches_any(basename, always_keep)):
+					continue
+		try:
+			the_dest = version_dest + os.path.sep + basename
+			if os.path.isdir(artifact):
+				if os.path.exists(the_dest):
+					rmtree(the_dest)
+				copy_tree_filtered(artifact, the_dest, basename,
+						() if keep else reference_roots, always_keep)
+			else:
+				copyfile(artifact, the_dest)
+		except:
+			logger.error('Error copying %s to %s' % (artifact, the_dest))
+			raise
 
 def get_custom(include_pattern):
 	if len(include_pattern) == 2:
@@ -642,34 +723,23 @@ def build_version(branch_key, fullpath, version, custom, solution, effective_ref
 		# where Veneer needs a different version than Source ships.
 		ref_sizes = build_reference_sizes(references, effective_refpath, always_keep) if branch_key == 'corewcf' else {}
 
-		for artifact in glob(effective_source + os.path.sep + "*"):
-			basename = os.path.basename(artifact)
-			if not args.keep:
-				if ref_sizes:
-					# CoreWCF: skip only if identical to Source reference
-					if not os.path.isdir(artifact) and is_same_as_reference(artifact, ref_sizes):
-						continue
-				else:
-					# WCF: original basename-only filter, less the always-keep names
-					if basename in references and not (always_keep and matches_any(basename, always_keep)):
-						continue
-			try:
-				the_dest = version_dest + os.path.sep + basename
-				if os.path.isdir(artifact):
-					if os.path.exists(the_dest):
-						rmtree(the_dest)
-					copytree(artifact, the_dest)
-				else:
-					copyfile(artifact, the_dest)
-			except:
-				logger.error('Error copying %s to %s' % (artifact, the_dest))
-				raise
+		# Subfolders of the output are compared with Source's own folders: the main
+		# reference dir and, where the references came from a subdir of it, its parent
+		# (whose Plugins folder was staged above).
+		reference_roots = [main_ref_dir]
+		if os.path.normpath(fullpath) != os.path.normpath(main_ref_dir):
+			reference_roots.append(fullpath)
+
+		harvest_artifacts(effective_source, version_dest, references, ref_sizes,
+				reference_roots, always_keep, keep=args.keep)
 
 		# CoreWCF builds produce a nested Veneer/ subdirectory for VeneerCmd output.
 		# Flatten it by merging its contents into the top-level destination so the
 		# deployment structure matches the legacy WCF layout.
 		if branch_key == 'corewcf':
-			flatten_subdirectory(version_dest, 'Veneer', ref_sizes=ref_sizes)
+			flatten_subdirectory(version_dest, 'Veneer', ref_sizes=ref_sizes,
+					reference_roots=() if args.keep else reference_roots,
+					always_keep=always_keep)
 			list_unsigned_source_assemblies(version_dest, main_ref_dir)
 
 		if custom and args.copy_to_source:

@@ -307,3 +307,191 @@ def test_list_unsigned_source_assemblies_leaves_libraries_alone(tmp_path):
 	before = (out / 'Plugin.deps.json').read_text()
 	compile_all.list_unsigned_source_assemblies(str(out), str(source))
 	assert (out / 'Plugin.deps.json').read_text() == before
+
+# --- Harvest: files identical to Source's, inside harvested subfolders ---
+
+def put(path, size):
+	"""A file of `size` bytes at `path`, parents made."""
+	path.parent.mkdir(parents=True, exist_ok=True)
+	path.write_bytes(b'x' * size)
+
+def tree(root):
+	"""Every file under `root`, as sorted forward-slash relative paths."""
+	return sorted(os.path.relpath(os.path.join(d, f), str(root)).replace(os.sep, '/')
+				  for d, _dirs, files in os.walk(str(root)) for f in files)
+
+def test_copy_tree_filtered_drops_a_file_identical_to_sources_at_the_same_relative_path(tmp_path):
+	source = tmp_path / 'source'
+	put(source / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Shared.dll', 10)
+	out = tmp_path / 'out'
+	put(out / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Shared.dll', 10)   # identical: dropped
+	put(out / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Own.dll', 7)       # not Source's: kept
+	dest = tmp_path / 'dest' / 'runtimes'
+	copied, skipped = compile_all.copy_tree_filtered(
+		str(out / 'runtimes'), str(dest), 'runtimes', [str(source)])
+	assert tree(dest) == ['win/lib/net8.0/Own.dll']
+	assert (copied, skipped) == (1, 1)
+
+def test_copy_tree_filtered_keeps_a_file_whose_size_differs_from_sources(tmp_path):
+	source = tmp_path / 'source'
+	put(source / 'Plugins' / 'Engine.dll', 10)
+	out = tmp_path / 'out'
+	put(out / 'Plugins' / 'Engine.dll', 11)   # the plugin needs its own version
+	dest = tmp_path / 'dest' / 'Plugins'
+	compile_all.copy_tree_filtered(str(out / 'Plugins'), str(dest), 'Plugins', [str(source)])
+	assert tree(dest) == ['Engine.dll']
+
+def test_copy_tree_filtered_compares_the_relative_path_not_the_name_alone(tmp_path):
+	source = tmp_path / 'source'
+	put(source / 'Shared.dll', 10)            # Source has it at the top, not under lib/
+	out = tmp_path / 'out'
+	put(out / 'lib' / 'Shared.dll', 10)
+	dest = tmp_path / 'dest' / 'lib'
+	compile_all.copy_tree_filtered(str(out / 'lib'), str(dest), 'lib', [str(source)])
+	assert tree(dest) == ['Shared.dll']
+
+def test_copy_tree_filtered_always_keep_wins_inside_a_subfolder(tmp_path):
+	source = tmp_path / 'source'
+	put(source / 'runtimes' / 'win-x64' / 'native' / 'Native.dll', 10)
+	out = tmp_path / 'out'
+	put(out / 'runtimes' / 'win-x64' / 'native' / 'Native.dll', 10)
+	dest = tmp_path / 'dest' / 'runtimes'
+	copied, skipped = compile_all.copy_tree_filtered(
+		str(out / 'runtimes'), str(dest), 'runtimes', [str(source)], always_keep=['native*.DLL'])
+	assert tree(dest) == ['win-x64/native/Native.dll']
+	assert (copied, skipped) == (1, 0)
+
+def test_copy_tree_filtered_does_not_create_a_folder_left_with_nothing(tmp_path):
+	source = tmp_path / 'source'
+	put(source / 'Plugins' / 'Engine.dll', 10)
+	out = tmp_path / 'out'
+	put(out / 'Plugins' / 'Engine.dll', 10)
+	dest = tmp_path / 'dest' / 'Plugins'
+	compile_all.copy_tree_filtered(str(out / 'Plugins'), str(dest), 'Plugins', [str(source)])
+	assert not dest.exists()
+
+def test_copy_tree_filtered_with_no_reference_roots_copies_everything(tmp_path):
+	out = tmp_path / 'out'
+	put(out / 'Plugins' / 'Engine.dll', 10)
+	(out / 'Plugins' / 'empty').mkdir()
+	dest = tmp_path / 'dest' / 'Plugins'
+	compile_all.copy_tree_filtered(str(out / 'Plugins'), str(dest), 'Plugins', [])
+	assert tree(dest) == ['Engine.dll']
+	assert (dest / 'empty').is_dir()          # a plain copy, empty folders included
+
+def harvest_fixture(tmp_path):
+	"""A Source folder, the build output, and the staged-reference facts build_version
+	hands to the harvest: the reference names and their sizes."""
+	source = tmp_path / 'source'
+	put(source / 'Shared.dll', 10)
+	put(source / 'Plugins' / 'Engine.dll', 20)
+	put(source / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Deep.dll', 30)
+	out = tmp_path / 'out'
+	put(out / 'Plugin.dll', 5)                                   # the plugin itself
+	put(out / 'Shared.dll', 10)                                  # Source's, top level
+	put(out / 'Plugins' / 'Engine.dll', 20)                      # Source's, in a subfolder
+	put(out / 'Plugins' / 'Extra.dll', 6)                        # the plugin's own
+	put(out / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Deep.dll', 30)   # Source's, nested
+	put(out / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Mine.dll', 8)
+	references = ['Shared.dll', 'Engine.dll']
+	return source, out, references
+
+def test_harvest_drops_sources_files_at_every_depth(tmp_path):
+	source, out, references = harvest_fixture(tmp_path)
+	dest = tmp_path / 'dest'; dest.mkdir()
+	ref_sizes = {'Shared.dll': 10, 'Engine.dll': 20}
+	compile_all.harvest_artifacts(str(out), str(dest), references, ref_sizes, [str(source)])
+	assert tree(dest) == ['Plugin.dll', 'Plugins/Extra.dll',
+						  'runtimes/win/lib/net8.0/Mine.dll']
+
+def test_harvest_top_level_filter_is_unchanged(tmp_path):
+	# Top level: same name AND size as a staged reference is dropped; a different size is kept.
+	source, out, references = harvest_fixture(tmp_path)
+	put(out / 'Engine.dll', 21)               # same name as a reference, different size
+	dest = tmp_path / 'dest'; dest.mkdir()
+	ref_sizes = {'Shared.dll': 10, 'Engine.dll': 20}
+	compile_all.harvest_artifacts(str(out), str(dest), references, ref_sizes, [str(source)])
+	assert 'Shared.dll' not in tree(dest)
+	assert 'Engine.dll' in tree(dest)
+
+def test_harvest_without_reference_sizes_filters_the_top_level_by_name(tmp_path):
+	# The name-only filter (no sizes) still applies at the top level, and subfolders are
+	# still compared with Source's file at the same relative path.
+	source, out, references = harvest_fixture(tmp_path)
+	put(out / 'Engine.dll', 21)               # name matches a reference: dropped, any size
+	dest = tmp_path / 'dest'; dest.mkdir()
+	compile_all.harvest_artifacts(str(out), str(dest), references, {}, [str(source)])
+	assert tree(dest) == ['Plugin.dll', 'Plugins/Extra.dll',
+						  'runtimes/win/lib/net8.0/Mine.dll']
+
+def test_harvest_always_keep_wins_at_the_top_and_in_subfolders(tmp_path):
+	source, out, references = harvest_fixture(tmp_path)
+	dest = tmp_path / 'dest'; dest.mkdir()
+	# As build_version does: an always-keep name is left out of the reference sizes.
+	ref_sizes = compile_all.build_reference_sizes(references, str(source), ['engine*', 'deep.dll'])
+	compile_all.harvest_artifacts(str(out), str(dest), references, ref_sizes, [str(source)],
+								  always_keep=['engine*', 'deep.dll'])
+	assert 'Plugins/Engine.dll' in tree(dest)
+	assert 'runtimes/win/lib/net8.0/Deep.dll' in tree(dest)
+	assert 'Shared.dll' not in tree(dest)
+
+def test_harvest_keep_copies_everything(tmp_path):
+	source, out, references = harvest_fixture(tmp_path)
+	dest = tmp_path / 'dest'; dest.mkdir()
+	compile_all.harvest_artifacts(str(out), str(dest), references, {'Shared.dll': 10},
+								  [str(source)], keep=True)
+	assert tree(dest) == tree(out)
+
+def test_harvest_replaces_a_subfolder_left_by_an_earlier_build(tmp_path):
+	source, out, references = harvest_fixture(tmp_path)
+	dest = tmp_path / 'dest'
+	put(dest / 'Plugins' / 'Stale.dll', 3)
+	compile_all.harvest_artifacts(str(out), str(dest), references, {}, [str(source)])
+	assert 'Plugins/Stale.dll' not in tree(dest)
+	assert 'Plugins/Extra.dll' in tree(dest)
+
+def test_flatten_drops_sources_files_inside_the_flattened_folders_subfolders(tmp_path):
+	source = tmp_path / 'source'
+	put(source / 'Shared.dll', 10)
+	put(source / 'Plugins' / 'Engine.dll', 20)
+	put(source / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Deep.dll', 30)
+	dest = tmp_path / 'dest'
+	put(dest / 'Plugin.dll', 5)
+	put(dest / 'App' / 'App.exe', 9)
+	put(dest / 'App' / 'Shared.dll', 10)                                  # top of App/: by size
+	put(dest / 'App' / 'Plugins' / 'Engine.dll', 20)                      # Source's
+	put(dest / 'App' / 'Plugins' / 'Extra.dll', 6)
+	put(dest / 'App' / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Deep.dll', 30)   # Source's
+	put(dest / 'App' / 'runtimes' / 'win' / 'lib' / 'net8.0' / 'Mine.dll', 8)
+	compile_all.flatten_subdirectory(str(dest), 'App', ref_sizes={'Shared.dll': 10},
+									 reference_roots=[str(source)])
+	assert tree(dest) == ['App.exe', 'Plugin.dll', 'Plugins/Extra.dll',
+						  'runtimes/win/lib/net8.0/Mine.dll']
+
+def test_flatten_merges_into_a_folder_the_harvest_already_made(tmp_path):
+	source = tmp_path / 'source'
+	put(source / 'Plugins' / 'Engine.dll', 20)
+	put(source / 'Plugins' / 'sub' / 'Deep.dll', 30)
+	dest = tmp_path / 'dest'
+	put(dest / 'Plugins' / 'Extra.dll', 6)                     # from the harvest
+	put(dest / 'App' / 'Plugins' / 'Engine.dll', 20)           # Source's
+	put(dest / 'App' / 'Plugins' / 'Other.dll', 4)
+	put(dest / 'App' / 'Plugins' / 'sub' / 'Deep.dll', 30)     # Source's, one level down
+	put(dest / 'App' / 'Plugins' / 'sub' / 'Mine.dll', 8)
+	compile_all.flatten_subdirectory(str(dest), 'App', reference_roots=[str(source)])
+	assert tree(dest) == ['Plugins/Extra.dll', 'Plugins/Other.dll', 'Plugins/sub/Mine.dll']
+
+def test_flatten_always_keep_wins_inside_subfolders(tmp_path):
+	source = tmp_path / 'source'
+	put(source / 'runtimes' / 'win-x64' / 'native' / 'Native.dll', 10)
+	dest = tmp_path / 'dest'
+	put(dest / 'App' / 'runtimes' / 'win-x64' / 'native' / 'Native.dll', 10)
+	compile_all.flatten_subdirectory(str(dest), 'App', reference_roots=[str(source)],
+									 always_keep=['native.dll'])
+	assert tree(dest) == ['runtimes/win-x64/native/Native.dll']
+
+def test_flatten_without_reference_roots_copies_subfolders_whole(tmp_path):
+	dest = tmp_path / 'dest'
+	put(dest / 'App' / 'Plugins' / 'Engine.dll', 20)
+	compile_all.flatten_subdirectory(str(dest), 'App')
+	assert tree(dest) == ['Plugins/Engine.dll']
